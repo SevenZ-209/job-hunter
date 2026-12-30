@@ -1,0 +1,64 @@
+name: Scan & Match IT Jobs
+
+on:
+  schedule:
+    # 08:00 and 20:00 Vietnam time (UTC+7)
+    - cron: "0 1,13 * * *"
+  workflow_dispatch:
+    inputs:
+      results_wanted:
+        description: "Optional max results per search term per site (leave empty for config default)"
+        required: false
+        type: string
+      match_limit:
+        description: "Optional max unscored (job, CV) pairs to evaluate (leave empty for all)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scan-jobs-pipeline
+  cancel-in-progress: false
+
+jobs:
+  run-pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: "worker/requirements.txt"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r worker/requirements.txt
+
+      - name: Run Job Hunter pipeline (scraper -> matcher -> notifier)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_MODEL: ${{ secrets.GEMINI_MODEL || vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          MATCH_THRESHOLD: ${{ vars.MATCH_THRESHOLD || '75' }}
+          INPUT_RESULTS_WANTED: ${{ inputs.results_wanted }}
+          INPUT_MATCH_LIMIT: ${{ inputs.match_limit }}
+        run: |
+          ARGS=()
+          if [ -n "$INPUT_RESULTS_WANTED" ]; then
+            ARGS+=(--results-wanted "$INPUT_RESULTS_WANTED")
+          fi
+          if [ -n "$INPUT_MATCH_LIMIT" ]; then
+            ARGS+=(--match-limit "$INPUT_MATCH_LIMIT")
+          fi
+          python worker/run_pipeline.py "${ARGS[@]}"
