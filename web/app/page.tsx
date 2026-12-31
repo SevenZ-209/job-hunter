@@ -77,11 +77,34 @@ function formatDateTime(iso: string | null) {
   }
 }
 
-function formatSource(source: string) {
-  const s = source.toLowerCase();
-  if (s === "linkedin") return "LinkedIn";
-  if (s === "indeed") return "Indeed";
-  return source;
+const SOURCE_BADGE: Record<string, { label: string; className: string }> = {
+  linkedin: {
+    label: "LinkedIn",
+    className: "bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-600/20",
+  },
+  indeed: {
+    label: "Indeed",
+    className:
+      "bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-600/20",
+  },
+  jobsgo: {
+    label: "JobsGO",
+    className: "bg-teal-50 text-teal-700 ring-1 ring-inset ring-teal-600/20",
+  },
+  itviec: {
+    label: "ITviec",
+    className: "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/20",
+  },
+};
+
+function getSourceStyle(source: string) {
+  const key = source.trim().toLowerCase();
+  return (
+    SOURCE_BADGE[key] ?? {
+      label: source,
+      className: "bg-slate-100 text-slate-700",
+    }
+  );
 }
 
 export default function JobMatchesDashboardPage() {
@@ -90,6 +113,7 @@ export default function JobMatchesDashboardPage() {
   const [cvs, setCvs] = useState<CvOption[]>([]);
 
   const [cvFilter, setCvFilter] = useState<string>("all");
+  const [sourceFilter, setSourceFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("active");
   const [minScore, setMinScore] = useState<string>("0");
   const [refreshTick, setRefreshTick] = useState(0);
@@ -102,6 +126,7 @@ export default function JobMatchesDashboardPage() {
     const controller = new AbortController();
     const params = new URLSearchParams();
     if (cvFilter !== "all") params.set("cv_id", cvFilter);
+    if (sourceFilter !== "all") params.set("source", sourceFilter);
     params.set("status", statusFilter);
     if (minScore !== "0") params.set("min_score", minScore);
 
@@ -131,7 +156,7 @@ export default function JobMatchesDashboardPage() {
 
     fetchMatches();
     return () => controller.abort();
-  }, [cvFilter, statusFilter, minScore, refreshTick]);
+  }, [cvFilter, sourceFilter, statusFilter, minScore, refreshTick]);
 
   async function handleStatusChange(match: JobMatchItem, nextStatus: MatchStatus) {
     if (match.status === nextStatus) return;
@@ -161,6 +186,7 @@ export default function JobMatchesDashboardPage() {
   function handleResetFilters() {
     setLoading(true);
     setCvFilter("all");
+    setSourceFilter("all");
     setStatusFilter("active");
     setMinScore("0");
   }
@@ -171,7 +197,10 @@ export default function JobMatchesDashboardPage() {
   }
 
   const hasActiveFilter =
-    cvFilter !== "all" || statusFilter !== "active" || minScore !== "0";
+    cvFilter !== "all" ||
+    sourceFilter !== "all" ||
+    statusFilter !== "active" ||
+    minScore !== "0";
   const activeCvCount = cvs.filter((c) => c.is_active).length;
 
   return (
@@ -244,7 +273,7 @@ export default function JobMatchesDashboardPage() {
 
       {/* Filter Bar */}
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div>
             <label
               htmlFor="filter-cv"
@@ -268,6 +297,30 @@ export default function JobMatchesDashboardPage() {
                   {cv.is_active ? "" : " (Đang tắt)"}
                 </option>
               ))}
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="filter-source"
+              className="block text-xs font-medium text-slate-600"
+            >
+              Nguồn tin
+            </label>
+            <select
+              id="filter-source"
+              value={sourceFilter}
+              onChange={(e) => {
+                setLoading(true);
+                setSourceFilter(e.target.value);
+              }}
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+            >
+              <option value="all">Tất cả nguồn</option>
+              <option value="linkedin">LinkedIn</option>
+              <option value="indeed">Indeed</option>
+              <option value="itviec">ITviec</option>
+              <option value="jobsgo">JobsGO</option>
             </select>
           </div>
 
@@ -320,7 +373,7 @@ export default function JobMatchesDashboardPage() {
             </select>
           </div>
 
-          <div className="flex items-end justify-between gap-2 sm:col-span-3 lg:col-span-1">
+          <div className="flex items-end justify-between gap-2 sm:col-span-2 lg:col-span-1">
             <p className="text-xs text-slate-500">
               Hiển thị <span className="font-semibold text-slate-900">{matches.length}</span> kết quả
             </p>
@@ -423,6 +476,7 @@ export default function JobMatchesDashboardPage() {
           {matches.map((match) => {
             const scoreStyle = getScoreStyle(match.score);
             const statusStyle = STATUS_BADGE[match.status];
+            const sourceStyle = getSourceStyle(match.source);
             const isBusy = updatingId === match.id;
 
             return (
@@ -444,8 +498,10 @@ export default function JobMatchesDashboardPage() {
                       >
                         {statusStyle.label}
                       </span>
-                      <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
-                        {formatSource(match.source)}
+                      <span
+                        className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ${sourceStyle.className}`}
+                      >
+                        {sourceStyle.label}
                       </span>
                       <span className="inline-flex items-center rounded-md bg-violet-50 px-2 py-0.5 text-xs font-medium text-violet-700">
                         CV: {match.cv_label}

@@ -25,6 +25,15 @@ export const ALLOWED_MATCH_STATUSES = [
 
 export type MatchStatus = (typeof ALLOWED_MATCH_STATUSES)[number];
 
+export const ALLOWED_JOB_SOURCES = [
+  "linkedin",
+  "indeed",
+  "jobsgo",
+  "itviec",
+] as const;
+
+export type JobSource = (typeof ALLOWED_JOB_SOURCES)[number];
+
 export interface JobMatchItem {
   id: number;
   job_id: number;

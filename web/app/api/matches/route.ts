@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
+  ALLOWED_JOB_SOURCES,
   ALLOWED_MATCH_STATUSES,
   getDb,
   type JobMatchItem,
@@ -10,6 +11,11 @@ const ALLOWED_STATUS_FILTERS = new Set<string>([
   "active",
   "all",
   ...ALLOWED_MATCH_STATUSES,
+]);
+
+const ALLOWED_SOURCE_FILTERS = new Set<string>([
+  "all",
+  ...ALLOWED_JOB_SOURCES,
 ]);
 
 function normalizeStringArray(value: unknown): string[] {
@@ -85,6 +91,18 @@ export async function GET(request: NextRequest) {
       minScore = parsed;
     }
 
+    // Validate source filter (optional: all | linkedin | indeed | jobsgo | itviec)
+    const rawSource = (searchParams.get("source") ?? "all").trim().toLowerCase();
+    if (!ALLOWED_SOURCE_FILTERS.has(rawSource)) {
+      return NextResponse.json(
+        {
+          error:
+            "source không hợp lệ. Chỉ chấp nhận: all, linkedin, indeed, jobsgo, itviec.",
+        },
+        { status: 400 }
+      );
+    }
+
     const sql = getDb();
 
     const [matchRows, statsRows, cvRows] = await Promise.all([
@@ -115,6 +133,10 @@ export async function GET(request: NextRequest) {
         WHERE (${cvId}::int IS NULL OR jm.cv_id = ${cvId})
           AND jm.score >= ${minScore}
           AND (
+            ${rawSource}::text = 'all'
+            OR LOWER(j.source) = ${rawSource}::text
+          )
+          AND (
             ${rawStatus}::text = 'all'
             OR (${rawStatus}::text = 'active' AND jm.status <> 'dismissed')
             OR jm.status = ${rawStatus}::text
@@ -124,13 +146,18 @@ export async function GET(request: NextRequest) {
       `,
       sql`
         SELECT
-          COUNT(*) FILTER (WHERE status = 'new')::int AS new_count,
-          COUNT(*) FILTER (WHERE score >= 75 AND status <> 'dismissed')::int AS high_match_count,
-          COUNT(*) FILTER (WHERE status = 'saved')::int AS saved_count,
-          COUNT(*) FILTER (WHERE status = 'applied')::int AS applied_count,
+          COUNT(*) FILTER (WHERE jm.status = 'new')::int AS new_count,
+          COUNT(*) FILTER (WHERE jm.score >= 75 AND jm.status <> 'dismissed')::int AS high_match_count,
+          COUNT(*) FILTER (WHERE jm.status = 'saved')::int AS saved_count,
+          COUNT(*) FILTER (WHERE jm.status = 'applied')::int AS applied_count,
           COUNT(*)::int AS total_count
-        FROM job_matches
-        WHERE (${cvId}::int IS NULL OR cv_id = ${cvId})
+        FROM job_matches jm
+        JOIN jobs j ON j.id = jm.job_id
+        WHERE (${cvId}::int IS NULL OR jm.cv_id = ${cvId})
+          AND (
+            ${rawSource}::text = 'all'
+            OR LOWER(j.source) = ${rawSource}::text
+          )
       `,
       sql`
         SELECT id, label, is_active

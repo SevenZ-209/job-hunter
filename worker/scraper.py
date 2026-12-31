@@ -83,7 +83,7 @@ def normalize_url_for_id(source: str, url: str) -> str:
     netloc = parsed.netloc.lower()
     path = parsed.path.rstrip("/")
 
-    if source == "linkedin":
+    if source in {"linkedin", "itviec", "jobsgo"}:
         return urlunparse((scheme, netloc, path, "", "", ""))
 
     if source == "indeed":
@@ -137,6 +137,81 @@ def extract_job_record(row: pd.Series, fallback_site: str) -> dict[str, Any] | N
         "description": clean_str(row.get("description")),
         "posted_at": clean_posted_at(row.get("date_posted")),
     }
+
+
+def get_existing_external_ids(source: str | None = None) -> set[str]:
+    db_url = config.get_database_url(prefer_unpooled=False)
+    with psycopg2.connect(db_url) as conn:
+        with conn.cursor() as cur:
+            if source:
+                cur.execute(
+                    "SELECT external_id FROM jobs WHERE source = %s;",
+                    (source,),
+                )
+            else:
+                cur.execute("SELECT external_id FROM jobs;")
+            return {str(row[0]) for row in cur.fetchall()}
+
+
+def save_jobs_to_db(
+    candidates: list[dict[str, Any]],
+) -> tuple[list[tuple[int, str, str, str | None, str | None]], int]:
+    inserted_rows: list[tuple[int, str, str, str | None, str | None]] = []
+    db_duplicates = 0
+
+    if not candidates:
+        return inserted_rows, db_duplicates
+
+    db_url = config.get_database_url(prefer_unpooled=False)
+    with psycopg2.connect(db_url) as conn:
+        with conn.cursor() as cur:
+            for job in candidates:
+                cur.execute(
+                    """
+                    INSERT INTO jobs (
+                        source, external_id, title, company,
+                        location, url, description, posted_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (external_id) DO NOTHING
+                    RETURNING id, source, title, company, location;
+                    """,
+                    (
+                        job["source"],
+                        job["external_id"],
+                        job["title"],
+                        job["company"],
+                        job["location"],
+                        job["url"],
+                        job["description"],
+                        job["posted_at"],
+                    ),
+                )
+                inserted = cur.fetchone()
+                if inserted:
+                    inserted_rows.append(inserted)
+                else:
+                    db_duplicates += 1
+        conn.commit()
+
+    return inserted_rows, db_duplicates
+
+
+def is_hcmc_location(location: str | None) -> bool:
+    if not location:
+        return True
+    lowered = location.lower()
+    return any(kw in lowered for kw in config.HCMC_LOCATION_KEYWORDS)
+
+
+def is_it_related(title: str, extra_text: str = "") -> bool:
+    combined = f" {title} {extra_text} ".lower()
+    return any(kw in combined for kw in config.IT_TITLE_KEYWORDS)
+
+
+def is_intern_or_fresher(title: str, extra_text: str = "") -> bool:
+    combined = f"{title} {extra_text}".lower()
+    return any(kw in combined for kw in config.INTERN_FRESHER_KEYWORDS)
 
 
 def scrape_term_site(
@@ -227,41 +302,7 @@ def run_scraper(
 
             time.sleep(1)
 
-    inserted_rows: list[tuple[int, str, str, str | None, str | None]] = []
-    db_duplicates = 0
-
-    if candidates:
-        db_url = config.get_database_url(prefer_unpooled=False)
-        with psycopg2.connect(db_url) as conn:
-            with conn.cursor() as cur:
-                for job in candidates:
-                    cur.execute(
-                        """
-                        INSERT INTO jobs (
-                            source, external_id, title, company,
-                            location, url, description, posted_at
-                        )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                        ON CONFLICT (external_id) DO NOTHING
-                        RETURNING id, source, title, company, location;
-                        """,
-                        (
-                            job["source"],
-                            job["external_id"],
-                            job["title"],
-                            job["company"],
-                            job["location"],
-                            job["url"],
-                            job["description"],
-                            job["posted_at"],
-                        ),
-                    )
-                    inserted = cur.fetchone()
-                    if inserted:
-                        inserted_rows.append(inserted)
-                    else:
-                        db_duplicates += 1
-            conn.commit()
+    inserted_rows, db_duplicates = save_jobs_to_db(candidates)
 
     total_duplicates = in_batch_duplicates + db_duplicates
     summary = {
